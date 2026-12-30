@@ -1,0 +1,13 @@
+{
+  "background_color": "#0b1f3a",
+  "dir": "ltr",
+  "display": "standalone",
+  "name": "Hotel Indigo",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "Indigo",
+  "start_url": "/",
+  "theme_color": "#d4af37",
+  "id": "hotel-indigo",
+  "description": "hotel indigo app"
+}
