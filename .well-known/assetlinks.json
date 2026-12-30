@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.hotelindigo.app",
+      "sha256_cert_fingerprints": [
+        "52:6B:1A:5B:3A:5A:7C:DE:97:56:F9:39:A7:17:D1:2A:90:12:37:9B:30:C3:78:15:70:A5:39:2B:E0:B4:E0:00"
+      ]
+    }
+  }
+]
