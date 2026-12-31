@@ -46,6 +46,8 @@ input,select,textarea{width:100%;padding:10px;border:1px solid #cbd5e1;border-ra
 </div>
 <div class="footer">HOTEL INDIGO · Local device storage · Regular backup रखें</div>
 <div id="modal" class="modal hidden"><div class="modalbox"><div style="display:flex;justify-content:space-between;align-items:center"><h3 id="modalTitle">Details</h3><button class="alt" onclick="closeModal()">Close</button></div><div id="modalBody"></div></div></div>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 const ROOM_IDS=['01','02','101','102','103','104','105','106','201','202','203','204','205','206'];
 const KEY='hotelIndigoManagerV3';
@@ -74,6 +76,7 @@ function checkin(room){openModal('Check-in · Room '+room,`
 <div><label>Mobile number *</label><input name="mobile" required inputmode="tel" pattern="[0-9+() -]{7,18}" placeholder="Mobile number"></div>
 <div><label>Aadhaar / Government ID number</label><input name="idnumber" placeholder="ID number / reference"></div>
 <div><label>ID proof type</label><select name="idtype"><option>Aadhaar Card</option><option>Driving Licence</option><option>Passport</option><option>Voter ID</option><option>Other Government ID</option></select></div>
+<div style="grid-column:1/-1"><div class="actions"><button type="button" class="alt" onclick="findReturningCustomer()">Find returning customer</button><button type="button" class="gold" onclick="scanMainID()">Scan uploaded ID & fill details</button></div><p class="muted" id="idScanStatus">Purane customer ko mobile ya ID number se dhoondhein. ID image/PDF upload karne ke baad Scan dabayein.</p></div>
 <div><label>Number of guests</label><input name="count" type="number" min="1" value="1"></div>
 <div><label>Room number</label><input value="${room}" readonly></div>
 <div><label>Check-in date & time *</label><input name="checkin" type="datetime-local" required value="${localDateTime()}"></div>
@@ -81,7 +84,7 @@ function checkin(room){openModal('Check-in · Room '+room,`
 <div><label>Advance paid (₹)</label><input name="advance" type="number" min="0" step="0.01" value="0"></div>
 <div><label>Payment mode</label><select name="mode"><option>Cash</option><option>Online / UPI</option></select></div>
 </div>
-<label>Main customer · Attach ID photos / PDF (multiple files)</label><input name="idfiles" type="file" accept="image/*,application/pdf" multiple>
+<label>Main customer · Attach ID photos / PDF (multiple files)</label><input name="idfiles" type="file" accept="image/*,application/pdf" multiple onchange="scanMainID()">
 <div class="actions"><button type="button" class="gold" onclick="addGuestCard()">+ Add Guest</button></div><div id="extraGuests"></div>
 <p class="muted">Main customer की जानकारी जरूरी है। Additional guests optional हैं। हर ID file 700 KB से कम रखें।</p>
 <div class="actions"><button type="submit">Confirm Check-in</button><button type="button" class="alt" onclick="closeModal()">Cancel</button></div>
@@ -89,6 +92,50 @@ function checkin(room){openModal('Check-in · Room '+room,`
 <p class="muted">सुरक्षा: यह local prototype है। असली Aadhaar/ID की तस्वीरें इसमें सेव करना सुरक्षित नहीं है; cloud security अभी नहीं लगी है।</p>`);
 document.getElementById('checkForm').onsubmit=async e=>{e.preventDefault();let f=e.target,files=[...f.idfiles.files],cards=[...document.querySelectorAll('#extraGuests .guest-card')];let extra=cards.map(c=>({name:c.querySelector('[name="extraName"]').value.trim(),mobile:c.querySelector('[name="extraMobile"]').value.trim(),idtype:c.querySelector('[name="extraIdtype"]').value,idnumber:c.querySelector('[name="extraIdnumber"]').value.trim(),files:[...c.querySelector('[name="extraFiles"]').files]})).filter(x=>x.name||x.mobile||x.idnumber||x.files.length);let allFiles=[...files,...extra.flatMap(x=>x.files)];if(allFiles.some(x=>x.size>700*1024))return alert('हर फोटो/PDF 700 KB से छोटी रखें।');let idfiles=[],additionalGuests=[];try{for(const file of files)idfiles.push(await saveAttachment(file,'main-customer'));for(const x of extra){let saved=[];for(const file of x.files)saved.push(await saveAttachment(file,'additional-guest'));additionalGuests.push({name:x.name,mobile:x.mobile,idtype:x.idtype,idnumber:x.idnumber,idfiles:saved})}}catch(err){return alert('ID फाइल सेव नहीं हो पाई। फोन में जगह और browser storage permission जाँचकर दोबारा कोशिश करें।')}
 let tariff=Number(f.tariff.value),advance=Number(f.advance.value);if(advance>tariff)return alert('Advance, tariff से ज्यादा नहीं हो सकता।');let id='guest_'+Date.now();let g={id,room,name:f.name1.value.trim(),mobile:f.mobile.value.trim(),idnumber:f.idnumber.value.trim(),idtype:f.idtype.value,additionalGuests,count:Math.max(Number(f.count.value||1),1+additionalGuests.length),checkin:new Date(f.checkin.value).toISOString(),tariff,advance,mode:f.mode.value,idfiles,checkout:null,bill:null,balance:Math.max(0,tariff-advance),status:'Occupied'};db.guests.push(g);db.rooms[room]={status:'Occupied',guestId:g.id};if(advance>0)db.payments.push({date:g.checkin.slice(0,10),room,guest:personName(g),amount:advance,mode:g.mode,type:'Advance'});if(!persist()){db.guests.pop();db.rooms[room]={status:'Available',guestId:null};return}closeModal();render();alert('Room '+room+' का check-in सेव हो गया।')};
+}
+
+function findReturningCustomer(){
+ const f=document.getElementById('checkForm'); if(!f)return;
+ const mobile=(f.mobile.value||'').replace(/\D/g,''); const id=(f.idnumber.value||'').replace(/\s/g,'').toLowerCase();
+ if(!mobile&&!id){alert('Pehle mobile number ya ID number bharein.');return}
+ const found=db.guests.slice().reverse().find(g=>(mobile&&String(g.mobile||'').replace(/\D/g,'')===mobile)||(id&&String(g.idnumber||'').replace(/\s/g,'').toLowerCase()===id));
+ if(!found){alert('Is mobile / ID number se purana customer nahi mila.');return}
+ f.name1.value=found.name||'';f.mobile.value=found.mobile||f.mobile.value;f.idnumber.value=found.idnumber||'';if(found.idtype)f.idtype.value=found.idtype;
+ const status=document.getElementById('idScanStatus'); if(status)status.textContent='Purana customer mila: '+(found.name||'')+' · Pichhli booking '+new Date(found.checkin).toLocaleDateString()+' · Nayi booking alag save hogi.';
+ alert('Purana customer mil gaya. Details fill kar di gayi hain. Purani history safe rahegi.');
+}
+function extractIdFields(text){
+ const clean=text.replace(/[|]/g,'I').replace(/\s+/g,' ').trim();
+ let id='';
+ const aad=clean.match(/\b\d{4}\s?\d{4}\s?\d{4}\b/); const dl=clean.match(/\b[A-Z]{2}[- ]?\d{2}[- ]?\d{4,11}\b/i); const passport=clean.match(/\b[A-Z]\d{7}\b/i); const voter=clean.match(/\b[A-Z]{3}\d{7}\b/i);
+ if(aad)id=aad[0].replace(/\s/g,''); else if(dl)id=dl[0].replace(/\s/g,''); else if(passport)id=passport[0]; else if(voter)id=voter[0];
+ const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ let name='';
+ for(let i=0;i<lines.length;i++){
+   const line=lines[i].replace(/[^A-Za-z .'-]/g,' ').replace(/\s+/g,' ').trim();
+   if(line.length>=5&&line.length<=45&&!/(government|india|aadhaar|unique|identification|driving|licence|license|passport|election|commission|male|female|dob|birth|address|भारत|सरकार|आधार|जन्म)/i.test(line)&&/[A-Za-z]{2,}/.test(line)){name=line;break}
+ }
+ return {name,id};
+}
+async function scanMainID(){
+ const f=document.getElementById('checkForm'); if(!f)return;
+ const file=f.idfiles.files[0]; if(!file){alert('Pehle ID ki photo ya PDF upload karein.');return}
+ const status=document.getElementById('idScanStatus'); status.textContent='ID scan ho rahi hai. Thoda intezar karein…';
+ try{
+  let image=file;
+  if(file.type==='application/pdf'){
+   if(!window.pdfjsLib)throw Error('PDF reader load nahi hua. Internet on karke page reload karein.');
+   pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+   const bytes=await file.arrayBuffer(),pdf=await pdfjsLib.getDocument({data:bytes}).promise,page=await pdf.getPage(1),vp=page.getViewport({scale:2}),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+   canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:ctx,viewport:vp}).promise;image=canvas;
+  }
+  if(!window.Tesseract)throw Error('OCR library load nahi hui. Internet on karke page reload karein.');
+  const result=await Tesseract.recognize(image,'eng'); const data=extractIdFields(result.data.text);
+  if(data.name)f.name1.value=data.name;
+  if(data.id)f.idnumber.value=data.id;
+  if(!data.id&&!data.name){status.textContent='Scan hua, lekin naam/ID clear nahi mila. Photo seedhi, saaf aur roshni mein upload karke try karein; details manually bhi bhar sakte hain.';return}
+  status.textContent='Scan complete. Naam/ID ko original document se milakar sahi karein; OCR galti kar sakta hai.';
+ }catch(err){status.textContent='Scan nahi ho paya: '+err.message;alert(status.textContent)}
 }
 function localDateTime(){let d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())}
 function readFile(file){return new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)})}
