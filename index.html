@@ -181,22 +181,34 @@ async function printRegistration(room){
       printButton.textContent=printCanvases.length?'ID फोटो लोड हो रही है…':'Print A4';
       printCanvases.forEach(c=>setupCrop(c,sources[Number(c.dataset.index)],Number(c.dataset.index)));
       updatePrintButton();
-      // Keep print() directly inside the user's click (no async/await), which is
-      // important for Android Chrome and other mobile browsers.
+      // Call the browser's native print dialog directly from the button tap.
+      // Keep the preview as a normal document in the already user-opened window;
+      // Blob URLs can fail to invoke printing in some Android WebViews.
       printButton.addEventListener('click',()=>{
         const failed=printCanvases.some(c=>c.dataset.loadError==='true');
         const ready=printCanvases.every(c=>c.dataset.loaded==='true');
         if(failed||!ready){alert('ID फोटो पूरी तरह लोड होने दें।');return;}
-        try{window.focus();window.print();}
-        catch(err){alert('प्रिंट डायलॉग नहीं खुला। इस Preview को Chrome में खोलकर ⋮ > Share > Print चुनें।');}
+        if(typeof window.print!=='function'){
+          alert('इस ब्राउज़र में direct print सपोर्ट नहीं है। ऊपर ⋮ दबाकर Open in Chrome चुनें, फिर Chrome में ⋮ > Share > Print करें।');
+          return;
+        }
+        printButton.textContent='Print dialog खोल रहे हैं…';
+        try{
+          window.focus();
+          window.print();
+          setTimeout(()=>{printButton.textContent='Print A4';},1200);
+        }catch(err){
+          printButton.textContent='Print A4';
+          alert('Direct print नहीं खुला। ⋮ > Open in Chrome करें, फिर Chrome में ⋮ > Share > Print चुनें।');
+        }
       });
       window.addEventListener('afterprint',()=>{printButton.textContent='Print A4'});
       <\/script></body></html>`;
-    // Give the print preview a real document URL instead of leaving it at about:blank.
-    // Android browsers and embedded WebViews may ignore window.print() on an about:blank popup.
-    const printBlob = new Blob([printHTML], {type:'text/html;charset=utf-8'});
-    const printURL = URL.createObjectURL(printBlob);
-    pop.location.replace(printURL);
+    // Write into the popup that was opened synchronously by the original tap.
+    // This avoids Blob URL printing issues on some Android devices.
+    pop.document.open();
+    pop.document.write(printHTML);
+    pop.document.close();
     try{pop.focus()}catch(e){}
   }catch(err){try{pop.document.body.innerHTML='Print Preview तैयार नहीं हो पाया: '+String(err)}catch(e){}}
 }
