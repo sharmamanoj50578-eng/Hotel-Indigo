@@ -63,8 +63,6 @@ input,select,textarea{width:100%;padding:10px;border:1px solid #cbd5e1;border-ra
 </nav>
 <div class="footer">HOTEL INDIGO · Local device storage · Regular backup रखें</div>
 <div id="modal" class="modal hidden"><div class="modalbox"><div style="display:flex;justify-content:space-between;align-items:center"><h3 id="modalTitle">Details</h3><button class="alt" onclick="closeModal()">Close</button></div><div id="modalBody"></div></div></div>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 const ROOM_IDS=['01','02','101','102','103','104','105','106','201','202','203','204','205','206'];
 const KEY='hotelIndigoManagerV3';
@@ -93,7 +91,7 @@ function checkin(room){openModal('Check-in · Room '+room,`
 <div><label>Mobile number *</label><input name="mobile" required inputmode="tel" pattern="[0-9+() -]{7,18}" placeholder="Mobile number"></div>
 <div><label>Aadhaar / Government ID number</label><input name="idnumber" placeholder="ID number / reference"></div>
 <div><label>ID proof type</label><select name="idtype"><option>Aadhaar Card</option><option>Driving Licence</option><option>Passport</option><option>Voter ID</option><option>Other Government ID</option></select></div>
-<div style="grid-column:1/-1"><div class="actions"><button type="button" class="alt" onclick="findReturningCustomer()">Find returning customer</button><button type="button" class="gold" onclick="scanMainID()">Scan uploaded ID & fill details</button></div><p class="muted" id="idScanStatus">Purane customer ko mobile ya ID number se dhoondhein. ID image/PDF upload karne ke baad Scan dabayein.</p></div>
+<div style="grid-column:1/-1"><div class="actions"><button type="button" class="alt" onclick="findReturningCustomer()">Find returning customer</button></div></div>
 <div><label>Number of guests</label><input name="count" type="number" min="1" value="1"></div>
 <div><label>Room number</label><input value="${room}" readonly></div>
 <div><label>Check-in date & time *</label><input name="checkin" type="datetime-local" required value="${localDateTime()}"></div>
@@ -101,7 +99,7 @@ function checkin(room){openModal('Check-in · Room '+room,`
 <div><label>Advance paid (₹)</label><input name="advance" type="number" min="0" step="0.01" value="0"></div>
 <div><label>Payment mode</label><select name="mode"><option>Cash</option><option>Online / UPI</option></select></div>
 </div>
-<label>Main customer · Attach ID photos / PDF (multiple files)</label><input name="idfiles" type="file" accept="image/*,application/pdf" multiple onchange="scanMainID()">
+<label>Main customer · Attach ID photos / PDF (multiple files)</label><input name="idfiles" type="file" accept="image/*,application/pdf" multiple>
 <div class="actions"><button type="button" class="gold" onclick="addGuestCard()">+ Add Guest</button></div><div id="extraGuests"></div>
 <p class="muted">Main customer की जानकारी जरूरी है। Additional guests optional हैं। हर ID file 700 KB से कम रखें। फोटो का ID किनारा पहचानकर auto-crop करने की कोशिश होगी; पहचान न होने पर original सुरक्षित रहेगा।</p>
 <div class="actions"><button type="submit">Confirm Check-in</button><button type="button" class="alt" onclick="closeModal()">Cancel</button></div>
@@ -118,69 +116,7 @@ function findReturningCustomer(){
  const found=db.guests.slice().reverse().find(g=>(mobile&&String(g.mobile||'').replace(/\D/g,'')===mobile)||(id&&String(g.idnumber||'').replace(/\s/g,'').toLowerCase()===id));
  if(!found){alert('Is mobile / ID number se purana customer nahi mila.');return}
  f.name1.value=found.name||'';f.mobile.value=found.mobile||f.mobile.value;f.idnumber.value=found.idnumber||'';if(found.idtype)f.idtype.value=found.idtype;
- const status=document.getElementById('idScanStatus'); if(status)status.textContent='Purana customer mila: '+(found.name||'')+' · Pichhli booking '+new Date(found.checkin).toLocaleDateString()+' · Nayi booking alag save hogi.';
  alert('Purana customer mil gaya. Details fill kar di gayi hain. Purani history safe rahegi.');
-}
-function extractIdFields(text){
- const raw=String(text||'').replace(/\r/g,'\n');
- const lines=raw.split('\n').map(x=>x.replace(/[|]/g,'I').replace(/\s+/g,' ').trim()).filter(Boolean);
- const flat=lines.join(' ');
- let id='';
- const patterns=[
-  /\b\d{4}\s?\d{4}\s?\d{4}\b/,
-  /\b[A-Z]{2}[- ]?\d{2}[- ]?\d{4,11}\b/i,
-  /\b[A-Z]\d{7}\b/i,
-  /\b[A-Z]{3}\d{7}\b/i
- ];
- for(const re of patterns){const m=flat.match(re);if(m){id=m[0].replace(/[\s-]/g,'');break}}
- const bad=/aadhaar|aadhar|unique|identification|government|india|भारत|सरकार|आधार|driving|licen[cs]e|passport|election|commission|voter|date|birth|dob|male|female|address|जन्म|पता|पुरुष|महिला|नामांकन|number|no\.?/i;
- const cleanName=v=>String(v||'').replace(/^[^A-Za-z\u0900-\u097F]+|[^A-Za-z\u0900-\u097F.' -]+$/g,'').replace(/\s+/g,' ').trim();
- let candidates=[];
- // Prefer text printed next to a Name/नाम label, including the following OCR line.
- for(let i=0;i<lines.length;i++){
-  if(/(^|\b)name\b|नाम\s*[:：]?/i.test(lines[i])){
-   let v=lines[i].replace(/^.*?(?:name|नाम)\s*[:：-]?\s*/i,'').trim();
-   if(v.length<3&&lines[i+1])v=lines[i+1];
-   v=cleanName(v);if(v.length>=3&&!bad.test(v)&&!/\d/.test(v))candidates.push({v,score:100});
-  }
- }
- // Fallback: score plausible person-name lines rather than blindly taking the first OCR line.
- for(let i=0;i<lines.length;i++){
-  let v=cleanName(lines[i]);
-  if(v.length<4||v.length>48||bad.test(v)||/\d|@|https?:|www\./i.test(v))continue;
-  const words=v.split(/\s+/);
-  if(words.length<2||words.length>5)continue;
-  if(!/[A-Za-z\u0900-\u097F]{2}/.test(v))continue;
-  let score=20+Math.min(words.length,4)*3;
-  if(/[A-Z][a-z]+/.test(v))score+=8;
-  if(/^[A-Z .'-]+$/.test(v))score+=5;
-  if(i>0&&/name|नाम/i.test(lines[i-1]))score+=45;
-  if(i<lines.length-1&&/dob|birth|address|gender|पता|जन्म/i.test(lines[i+1]))score+=8;
-  candidates.push({v,score});
- }
- candidates.sort((a,b)=>b.score-a.score);
- const name=candidates.length?candidates[0].v:'';
- return {name,id};
-}
-async function scanMainID(){
- const f=document.getElementById('checkForm'); if(!f)return;
- const file=f.idfiles.files[0]; if(!file){alert('Pehle ID ki photo ya PDF upload karein.');return}
- const status=document.getElementById('idScanStatus'); status.textContent='ID scan ho rahi hai. Thoda intezar karein…';
- try{
-  let image=file;
-  if(file.type==='application/pdf'){
-   if(!window.pdfjsLib)throw Error('PDF reader load nahi hua. Internet on karke page reload karein.');
-   pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-   const bytes=await file.arrayBuffer(),pdf=await pdfjsLib.getDocument({data:bytes}).promise,page=await pdf.getPage(1),vp=page.getViewport({scale:2}),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
-   canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:ctx,viewport:vp}).promise;image=canvas;
-  }
-  if(!window.Tesseract)throw Error('OCR library load nahi hui. Internet on karke page reload karein.');
-  const result=await Tesseract.recognize(image,'eng+hin'); const data=extractIdFields(result.data.text);
-  if(data.name)f.name1.value=data.name;
-  if(data.id)f.idnumber.value=data.id;
-  if(!data.id&&!data.name){status.textContent='Scan hua, lekin naam/ID clear nahi mila. Photo seedhi, saaf aur roshni mein upload karke try karein; details manually bhi bhar sakte hain.';return}
-  status.textContent='Scan complete. Naam/ID ko original document se milakar sahi karein; OCR galti kar sakta hai. Agar naam galat ho to naam wale box mein manually sahi kar dein.';
- }catch(err){status.textContent='Scan nahi ho paya: '+err.message;alert(status.textContent)}
 }
 function localDateTime(){let d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())}
 function readFile(file){return new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)})}
