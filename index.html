@@ -126,7 +126,83 @@ async function saveAttachment(file,owner){let d=await attachmentDB(),id='att_'+D
 async function attachmentURL(item,useOriginal=false){if(!item)return null;if(item.data)return item.data;if(!item.id)return null;let d=await attachmentDB();let record=await new Promise((resolve,reject)=>{let tx=d.transaction(ATTACH_STORE,'readonly'),req=tx.objectStore(ATTACH_STORE).get(item.id);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});d.close();return record?URL.createObjectURL(!useOriginal&&record.croppedBlob?record.croppedBlob:record.blob):null}
 async function attachmentLinks(items,label){let links=[];for(let i=0;i<(items||[]).length;i++){let url=await attachmentURL(items[i]);if(url)links.push(`<div class="filetag"><a href="${url}" target="_blank" rel="noopener">${label} ${i+1}: ${safe(items[i].name)}</a></div>`)}return links.join('')}
 
-async function printRegistration(room){let g=typeof room==='string'?guest(db.rooms[room].guestId):room;if(!g)return;let people=[{name:g.name||'Main Customer',idtype:g.idtype||'Government ID',files:g.idfiles||[]},...extraGuests(g).map(x=>({name:x.name||'Additional Guest',idtype:x.idtype||'Government ID',files:x.idfiles||[]}))];let cards=[];for(let p of people){for(let f of p.files||[]){let u=await attachmentURL(f);if(u)cards.push(`<figure class="id-card"><figcaption>${safe(p.name)} · ${safe(p.idtype)}</figcaption><img src="${u}" alt="Customer identity document"></figure>`)}}let cols=cards.length===1?1:2;let pop=window.open('','_blank');if(!pop){alert('Print preview खोलने के लिए browser में pop-ups allow करें।');return}let ci=new Date(g.checkin),co=g.checkout?new Date(g.checkout):null;pop.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Hotel Indigo Registration</title><style>@page{size:A4;margin:7mm}*{box-sizing:border-box}body{margin:0;font-family:Arial;color:#172033}.sheet{height:283mm;border:2px solid #102b55;padding:4mm;display:flex;flex-direction:column;overflow:hidden}.head{flex:0 0 16%;background:#102b55;color:#fff;text-align:center;padding:5mm;display:flex;flex-direction:column;justify-content:center;border-bottom:3px solid #d4af37}.head b{font-size:24pt;color:#e8c65b;letter-spacing:1px}.head div{font-size:11pt;margin-top:2mm}.details{flex:0 0 19%;padding:3mm 1mm;overflow:hidden}.details table{width:100%;border-collapse:collapse;font-size:9pt}.details td{border:1px solid #9aa8ba;padding:1.7mm}.details td:first-child{font-weight:bold;color:#102b55;width:18%}.section-title{flex:0 0 auto;background:#102b55;color:#e8c65b;text-align:center;font-weight:bold;padding:2mm;font-size:13pt;border:1px solid #d4af37}.documents{flex:1;min-height:0;height:65%;display:grid;grid-template-columns:repeat(${cols},minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:3mm;overflow:hidden;padding:3mm 0}.id-card{margin:0;min-width:0;min-height:0;border:1px solid #9aa8ba;border-radius:2mm;padding:2mm;display:flex;flex-direction:column;overflow:hidden}.id-card figcaption{font-size:9pt;font-weight:bold;color:#102b55;text-align:center;padding:1mm 0 2mm;flex:0 0 auto}.id-card img{display:block;width:100%;height:100%;min-height:0;flex:1;object-fit:contain}.empty{grid-column:1/-1;display:grid;place-items:center;color:#64748b}.sign{flex:0 0 7%;display:flex;justify-content:space-between;align-items:end;padding:2mm 8mm 0;font-size:9pt}.sign span{border-top:1px solid #333;padding:2mm 12mm 0}.no-print{margin:8px 0}@media print{.no-print{display:none}}</style></head><body><div class="no-print"><button onclick="window.print()">Print A4</button></div><main class="sheet"><header class="head"><b>HOTEL INDIGO</b><div>GUEST REGISTRATION FORM</div></header><section class="details"><table><tr><td>Room No.</td><td>${safe(g.room)}</td><td>Guests</td><td>${Number(g.count||people.length)}</td></tr><tr><td>Customer 1</td><td>${safe(g.name)}</td><td>Mobile</td><td>${safe(g.mobile)}</td></tr><tr><td>Check-in</td><td>${ci.toLocaleString()}</td><td>Check-out</td><td>${co?co.toLocaleString():'As per booking'}</td></tr><tr><td>Tariff</td><td>${money(g.tariff)}</td><td>Advance</td><td>${money(g.advance)}</td></tr>${people.slice(1).map((p,i)=>`<tr><td>Customer ${i+2}</td><td>${safe(p.name)}</td><td>Mobile</td><td></td></tr>`).join('')}</table></section><div class="section-title">IDENTITY DOCUMENTS</div><section class="documents">${cards.join('')||'<div class="empty">No ID images uploaded</div>'}</section><div class="sign"><span>Guest Signature</span><span>Reception Signature</span></div></main></body></html>`);pop.document.close()}
+async function printRegistration(room){
+  // Open popup synchronously in the tap handler to avoid Android popup blocking.
+  const pop=window.open('','_blank');
+  if(!pop){alert('ब्राउज़र में Pop-ups allow करें, फिर Print Preview दोबारा खोलें।');return}
+  const g=typeof room==='string'?guest(db.rooms[room].guestId):room;
+  if(!g){pop.close();return}
+  pop.document.open();
+  pop.document.write('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hotel Indigo Registration</title></head><body style="font:14px Arial;padding:20px">Registration preview तैयार हो रहा है…</body></html>');
+  pop.document.close();
+  try{
+    const people=[{name:g.name||'Main Customer',idtype:g.idtype||'Government ID',files:g.idfiles||[]},...extraGuests(g).map(x=>({name:x.name||'Additional Guest',idtype:x.idtype||'Government ID',files:x.idfiles||[]}))];
+    const cards=[];
+    for(const p of people){
+      for(const f of p.files||[]){
+        const u=await attachmentURL(f,true);
+        if(u)cards.push(`<figure class="id-card"><figcaption>${safe(p.name)} · ${safe(p.idtype)}</figcaption><img src="${u}" alt="Customer identity document"></figure>`);
+      }
+    }
+    const ci=new Date(g.checkin),co=g.checkout?new Date(g.checkout):null;
+    const printHTML=`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hotel Indigo Registration</title>
+<style>
+@page{size:A4;margin:7mm}
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;color:#172033;background:#fff}
+.toolbar{position:sticky;top:0;background:#fff;padding:8px;border-bottom:1px solid #ddd;z-index:5}
+button{background:#102b55;color:#fff;border:0;border-radius:5px;padding:10px 16px;font-weight:bold;font-size:14px}
+button:disabled{opacity:.55}
+.hint{font-size:11px;color:#555;margin-left:8px}
+.sheet{height:283mm;border:2px solid #102b55;padding:4mm;display:flex;flex-direction:column;overflow:hidden}
+.head{flex:0 0 16%;background:#102b55;color:#fff;text-align:center;padding:5mm;display:flex;flex-direction:column;justify-content:center;border-bottom:3px solid #d4af37}
+.head b{font-size:24pt;color:#e8c65b;letter-spacing:1px}
+.head div{font-size:11pt;margin-top:2mm}
+.details{flex:0 0 auto;margin-top:3mm}
+table{width:100%;border-collapse:collapse;font-size:9pt}
+td{border:1px solid #cbd5e1;padding:2mm}
+td:nth-child(odd){background:#f1f5f9;font-weight:bold;width:18%}
+.section-title{background:#102b55;color:#e8c65b;text-align:center;font-weight:bold;padding:2mm;margin-top:3mm}
+.documents{flex:1;min-height:0;display:grid;grid-template-columns:repeat(${cards.length===1?1:2},1fr);gap:3mm;padding-top:3mm;overflow:hidden}
+.id-card{margin:0;border:1px solid #cbd5e1;display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:2mm}
+.id-card figcaption{font-size:9pt;font-weight:bold;color:#102b55;text-align:center;padding:1mm 0 2mm;flex:0 0 auto}
+.id-card img{display:block;width:100%;height:100%;min-height:0;flex:1;object-fit:contain}
+.empty{grid-column:1/-1;display:grid;place-items:center;color:#64748b}
+.sign{flex:0 0 7%;display:flex;justify-content:space-between;align-items:end;padding:2mm 8mm 0;font-size:9pt}
+.sign span{border-top:1px solid #333;padding:2mm 12mm 0}
+@media print{.no-print{display:none!important}.toolbar{display:none!important}.sheet{height:283mm}}
+</style></head><body>
+<div class="toolbar no-print"><button type="button" id="printNow">Print A4</button><span class="hint">ID फोटो लोड होने के बाद Print A4 दबाएँ।</span></div>
+<main class="sheet">
+<header class="head"><b>HOTEL INDIGO</b><div>GUEST REGISTRATION FORM</div></header>
+<section class="details"><table>
+<tr><td>Room No.</td><td>${safe(g.room)}</td><td>Guests</td><td>${Number(g.count||people.length)}</td></tr>
+<tr><td>Customer 1</td><td>${safe(g.name)}</td><td>Mobile</td><td>${safe(g.mobile)}</td></tr>
+<tr><td>Check-in</td><td>${ci.toLocaleString()}</td><td>Check-out</td><td>${co?co.toLocaleString():'As per booking'}</td></tr>
+<tr><td>Tariff</td><td>${money(g.tariff)}</td><td>Advance</td><td>${money(g.advance)}</td></tr>
+${people.slice(1).map((p,i)=>`<tr><td>Customer ${i+2}</td><td>${safe(p.name)}</td><td>Mobile</td><td></td></tr>`).join('')}
+</table></section>
+<div class="section-title">IDENTITY DOCUMENTS</div>
+<section class="documents">${cards.join('')||'<div class="empty">No ID images uploaded</div>'}</section>
+<div class="sign"><span>Guest Signature</span><span>Reception Signature</span></div>
+</main>
+<script>
+const btn=document.getElementById('printNow');
+const imgs=[...document.querySelectorAll('.id-card img')];
+function ready(){btn.disabled=imgs.some(i=>!i.complete||!i.naturalWidth);btn.textContent=btn.disabled?'ID फोटो लोड हो रही है…':'Print A4'}
+imgs.forEach(i=>{i.addEventListener('load',ready);i.addEventListener('error',ready)});
+ready();
+btn.addEventListener('click',()=>{
+ if(btn.disabled){alert('ID फोटो पूरी तरह लोड होने दें।');return}
+ try{window.focus();window.print()}catch(e){alert('इस ब्राउज़र में प्रिंट नहीं खुला। Chrome में खोलकर ⋮ > Share > Print चुनें।')}
+});
+<\/script></body></html>`;
+    pop.document.open();pop.document.write(printHTML);pop.document.close();
+    try{pop.focus()}catch(e){}
+  }catch(err){
+    try{pop.document.body.innerHTML='Print Preview तैयार नहीं हो पाया: '+String(err)}catch(e){}
+  }
+}
 async function openOccupied(room){let g=guest(db.rooms[room].guestId);if(!g)return;let files=await attachmentLinks(g.idfiles,'Main customer ID');let extraHtml='';for(let i=0;i<extraGuests(g).length;i++){let x=extraGuests(g)[i],links=await attachmentLinks(x.idfiles,'Guest '+(i+1)+' ID');extraHtml+=`<hr><b>Additional Guest ${i+1}: ${safe(x.name||'Name not entered')}</b><p>Mobile: ${safe(x.mobile||'Not entered')}<br>ID: ${safe(x.idtype||'')} · ${safe(x.idnumber||'Not entered')}</p>${links}`}openModal('Room '+room+' · Occupied',`<div class="panel"><b>Main Customer: ${safe(g.name)}</b><p>Mobile: ${safe(g.mobile)}<br>ID: ${safe(g.idtype)} · ${safe(g.idnumber||'Not entered')}</p>${files}${extraHtml}<hr><p>Guests: ${Number(g.count||1)}<br>Check-in: ${new Date(g.checkin).toLocaleString()}<br>Tariff: ${money(g.tariff)} · Advance: ${money(g.advance)} (${safe(g.mode)})</p><div class="actions"><button type="button" class="gold" onclick="printRegistration('${room}')">Print A4 Registration Preview</button></div></div><form id="outForm"><div class="grid2"><div><label>Final bill (₹)</label><input name="bill" type="number" min="0" step="0.01" value="${g.tariff}"></div><div><label>Payment received now (₹)</label><input name="received" type="number" min="0" step="0.01" value="${Math.max(0,g.tariff-g.advance)}"></div></div><label>Pending payment expected by (optional)</label><input name="pendingDueDate" type="date" value="${new Date(Date.now()+3*86400000).toISOString().slice(0,10)}"><label>Payment mode</label><select name="mode"><option>Cash</option><option>Online / UPI</option></select><div id="checkoutBalancePreview" class="panel" style="margin-top:12px"><b>Payment status: Paid</b><p>Pending balance: ₹0</p></div><p class="muted">अगर checkout पर पूरा भुगतान नहीं मिलता है, तो बाकी रकम Pending फोल्डर में अपने आप सेव होगी। भुगतान मिलने पर वहीं से Receive Payment करें; पूरी रकम मिलने पर रिकॉर्ड Pending से हटकर Paid हो जाएगा।</p><div class="actions"><button class="danger">Complete Check-out</button><button type="button" class="alt" onclick="closeModal()">Cancel</button></div></form>`);let outForm=document.getElementById('outForm');function updateCheckoutBalance(){let bill=Math.max(0,Number(outForm.bill.value||0)),received=Math.max(0,Number(outForm.received.value||0)),due=Math.max(0,bill-Number(g.advance||0)),pending=Math.max(0,due-received),box=document.getElementById('checkoutBalancePreview');box.innerHTML=`<b>Payment status: <span style="color:${pending>0?'#b45309':'#15803d'}">${pending>0?'PENDING':'PAID'}</span></b><p>Final bill: ${money(bill)} · Advance: ${money(g.advance||0)} · Received now: ${money(received)}<br><b>Pending balance: ${money(pending)}</b></p>`}outForm.bill.addEventListener('input',updateCheckoutBalance);outForm.received.addEventListener('input',updateCheckoutBalance);updateCheckoutBalance();outForm.onsubmit=e=>{e.preventDefault();let f=e.target,bill=Number(f.bill.value),received=Number(f.received.value);if(bill<0||received<0)return alert('रकम सही भरें।');let due=Math.max(0,bill-Number(g.advance||0));if(received>due)return alert('अभी मिलने वाली रकम, बाकी बिल से ज्यादा नहीं हो सकती।');g.bill=bill;g.balance=Math.max(0,due-received);g.paymentStatus=g.balance>0?'Pending':'Paid';g.pendingDueDate=f.pendingDueDate.value||'';g.checkout=new Date().toISOString();g.status='Checked-Out';if(received>0)db.payments.push({date:today(),room,guest:personName(g),guestId:g.id,amount:received,mode:f.mode.value,type:'Checkout'});db.rooms[room]={status:'Cleaning',guestId:null};persist();renderPending();closeModal();render();alert(g.balance>0?'Checkout complete. '+money(g.balance)+' Pending फोल्डर में सेव हैं। वहाँ से बाद में payment receive कर सकते हैं।':'Checkout complete. पूरा भुगतान मिल गया है। Status: PAID.')}}
 function markAvailable(room){db.rooms[room]={status:'Available',guestId:null};persist();render()}
 async function renderHistory(){let q=(document.getElementById('searchBox').value||'').toLowerCase();let arr=db.guests.filter(g=>[g.name,g.mobile,g.room,g.idnumber,...extraGuests(g).flatMap(x=>[x.name,x.mobile,x.idnumber])].some(v=>String(v||'').toLowerCase().includes(q)));let rows=[];for(const g of arr){let a1=await attachmentLinks(g.idfiles,'Main customer ID'),extras=extraGuests(g),guestText=extras.map((x,i)=>`Guest ${i+1}: ${safe(x.name||'')}<br>${safe(x.mobile||'')}<br>${safe(x.idtype||'')} ${safe(x.idnumber||'')}`).join('<hr>');let extraFiles='';for(let i=0;i<extras.length;i++)extraFiles+=await attachmentLinks(extras[i].idfiles,'Guest '+(i+1)+' ID');let room=String(g.room||'');rows.push(`<tr><td>${safe(g.name)}<br><span class="muted">${safe(g.mobile)}</span></td><td>${guestText||'—'}</td><td>${safe(room)}</td><td>${new Date(g.checkin).toLocaleString()}</td><td>${g.checkout?new Date(g.checkout).toLocaleString():'Staying'}</td><td>${safe(g.idtype)}<br>${safe(g.idnumber)}</td><td>${a1}${extraFiles}</td><td>${money(g.bill??g.tariff)}<br>Advance ${money(g.advance)}<br><b style="color:${Number(g.balance||0)>0?'#b45309':'#15803d'}">${!g.checkout?'Due at checkout':Number(g.balance||0)>0?'Pending '+money(g.balance):'Paid'}</b>${g.pendingDueDate?`<br><small>Due: ${safe(g.pendingDueDate)}</small>`:''}${g.checkout&&Number(g.balance||0)>0?`<br><button type="button" onclick="receivePending('${safe(g.id)}')">Receive Pending</button>`:''}<br><button type="button" class="gold" onclick="editHistory('${safe(g.id)}')">✏️ Edit Record</button></td></tr>`)}document.getElementById('historyTable').innerHTML=`<table><tr><th>Main customer</th><th>Additional guests</th><th>Room</th><th>Check-in</th><th>Checkout</th><th>Main ID proof</th><th>ID attachments</th><th>Bill / Payment / Edit</th></tr>${rows.join('')}</table>`}
